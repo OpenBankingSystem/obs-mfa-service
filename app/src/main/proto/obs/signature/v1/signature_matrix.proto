@@ -1,0 +1,82 @@
+syntax = "proto3";
+package obs.signature.v1;
+import "google/protobuf/timestamp.proto";
+option java_package = "ua.obs.mfa.matrixwire";
+option java_multiple_files = true;
+
+// Every method requires authenticated mTLS workload identity and a method-specific allowlist.
+service SignatureMatrixService {
+  // Delegated calls additionally resolve fresh Auth/Access decisions for the human user.
+  rpc GetMatrixForUser(GetMatrixForUserRequest) returns (Matrix);
+  rpc ReplaceMatrixForUser(ReplaceMatrixForUserRequest) returns (Matrix);
+  // Resource owner registers immutable revision/hash and receives a frozen matrix snapshot.
+  rpc StartSession(StartSessionRequest) returns (SigningSession);
+  rpc ReadSession(ReadSessionRequest) returns (SigningSession);
+  rpc PrepareSignature(PrepareSignatureRequest) returns (PreparedSignature);
+  // Separate trusted MFA workloads attest successful signing OTP, never login OTP.
+  rpc RecordOtpVerification(RecordOtpVerificationRequest) returns (SigningSession);
+  // Trusted cryptographic verifier attests the exact prepared payload was verified.
+  rpc RecordSignature(RecordSignatureRequest) returns (SigningSession);
+  rpc CancelSession(CancelSessionRequest) returns (SigningSession);
+}
+enum Ordering { ORDERING_UNSPECIFIED = 0; ORDERING_SEQUENTIAL = 1; ORDERING_PARALLEL = 2; }
+enum ApprovalRule { APPROVAL_RULE_UNSPECIFIED = 0; APPROVAL_RULE_ANY = 1; APPROVAL_RULE_ALL = 2; APPROVAL_RULE_QUORUM = 3; }
+message SignatureGroup {
+  string id = 1;
+  string name = 2;
+  int32 stage = 3;
+  ApprovalRule rule = 4;
+  optional int32 quorum = 5;
+  bool otp_required = 6;
+  repeated string members = 7;
+}
+message MatrixDefinition { Ordering ordering = 1; repeated SignatureGroup groups = 2; }
+message Matrix {
+  string client_id = 1;
+  // Revision 0 is the unsaved two-group default; empty groups block StartSession.
+  int64 revision = 2;
+  MatrixDefinition definition = 3;
+  google.protobuf.Timestamp updated_at = 4;
+}
+message SignatureRecord { string group_id = 1; string user_id = 2; string evidence_id = 3; bool otp_verified = 4; google.protobuf.Timestamp signed_at = 5; }
+message GroupProgress {
+  string group_id = 1; int32 required_signatures = 2; int32 collected_signatures = 3;
+  bool completed = 4; bool available = 5; repeated string remaining_members = 6;
+}
+message SigningSession {
+  string id = 1; string client_id = 2; string owner = 3;
+  string resource_type = 4; string resource_id = 5; int64 resource_revision = 6;
+  string content_hash = 7; int64 matrix_revision = 8; MatrixDefinition definition = 9;
+  // OPEN / COMPLETED / CANCELLED / EXPIRED (expiry evaluated on reads).
+  string state = 10; google.protobuf.Timestamp created_at = 11; google.protobuf.Timestamp expires_at = 12;
+  repeated SignatureRecord signatures = 13; bool completed = 14; repeated GroupProgress groups = 15;
+}
+message GetMatrixForUserRequest { string access_token = 1; }
+message ReplaceMatrixForUserRequest { string access_token = 1; int64 expected_revision = 2; MatrixDefinition definition = 3; string idempotency_key = 4; }
+message StartSessionRequest {
+  string client_id = 1; string resource_type = 2; string resource_id = 3; int64 resource_revision = 4;
+  string content_hash = 5;
+  // 0: use the current matrix, or join the open/completed session of this revision whatever its expiry.
+  int64 expected_matrix_revision = 6; google.protobuf.Timestamp expires_at = 7; string idempotency_key = 8;
+}
+message ReadSessionRequest { string client_id = 1; string session_id = 2; }
+message PrepareSignatureRequest { string client_id = 1; string session_id = 2; string group_id = 3; string user_id = 4; }
+message PreparedSignature {
+  // UTF-8 newline-separated obs-signature-matrix-v1 envelope, no trailing newline.
+  // Includes company/session/matrix/resource revision+hash/group/user.
+  string payload = 1; string payload_hash = 2; bool otp_required = 3;
+}
+message RecordOtpVerificationRequest {
+  string client_id = 1; string session_id = 2; string group_id = 3; string user_id = 4;
+  // Globally unique, persisted by MFA provider after successfully checking the actual OTP.
+  string verification_id = 5; string signing_payload_hash = 6;
+  google.protobuf.Timestamp verified_at = 7; google.protobuf.Timestamp expires_at = 8; string idempotency_key = 9;
+}
+message RecordSignatureRequest {
+  string client_id = 1; string session_id = 2; string group_id = 3; string user_id = 4;
+  // Globally unique evidence of a separately verified signature on the prepared envelope.
+  string evidence_id = 5; string signing_payload_hash = 6; google.protobuf.Timestamp verified_at = 7;
+  // Required iff the frozen group policy requires OTP; consumed atomically with the signature.
+  string otp_verification_id = 8; string idempotency_key = 9;
+}
+message CancelSessionRequest { string client_id = 1; string session_id = 2; string idempotency_key = 3; }

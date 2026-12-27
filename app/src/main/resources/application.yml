@@ -1,0 +1,100 @@
+spring:
+  kafka:
+    bootstrap-servers: ${MFA_KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    properties:
+      ssl.protocol: TLSv1.3
+      ssl.enabled.protocols: TLSv1.3
+  application:
+    name: obs-mfa-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${MFA_DB_URL}
+    username: ${MFA_DB_USERNAME}
+    password: ${MFA_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 3000
+  flyway:
+    schemas: mfa
+    default-schema: mfa
+  grpc:
+    server:
+      port: ${MFA_GRPC_PORT:9095}
+      max-inbound-message-size: 32KB
+      reflection:
+        enabled: false
+      ssl:
+        enabled: true
+        bundle: mfa-server
+        client-auth: REQUIRE
+    client:
+      channels:
+        anti-fraud:
+          address: ${MFA_ANTI_FRAUD_ADDRESS:obs-anti-fraud-service:9096}
+          ssl:
+            enabled: true
+            bundle: mfa-client
+        signature-matrix:
+          address: ${MFA_SIGNATURE_MATRIX_ADDRESS:obs-signature-matrix-service:9090}
+          ssl:
+            enabled: true
+            bundle: mfa-client
+        auth:
+          address: ${MFA_AUTH_ADDRESS:obs-auth-service:9090}
+          ssl:
+            enabled: true
+            bundle: mfa-client
+  ssl:
+    bundle:
+      pem:
+        mfa-server:
+          options:
+            enabled-protocols: TLSv1.3
+          keystore:
+            certificate: ${MFA_TLS_CERTIFICATE}
+            private-key: ${MFA_TLS_PRIVATE_KEY}
+          truststore:
+            certificate: ${MFA_TLS_CA}
+        mfa-client:
+          options:
+            enabled-protocols: TLSv1.3
+          keystore:
+            certificate: ${MFA_TLS_CERTIFICATE}
+            private-key: ${MFA_TLS_PRIVATE_KEY}
+          truststore:
+            certificate: ${MFA_TLS_CA}
+server:
+  port: ${MFA_HTTP_PORT:8085}
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+mfa:
+  seed-key: ${MFA_SEED_KEY}
+  risk-events:
+    # Outbox delivery of new-factor enrollments to anti-fraud, at least once.
+    dispatch-enabled: ${MFA_RISK_EVENTS_DISPATCH_ENABLED:true}
+    dispatch-interval: ${MFA_RISK_EVENTS_DISPATCH_INTERVAL:2s}
+  workloads:
+    auth-callers: ${MFA_AUTH_CALLERS:}
+    administrators: ${MFA_ADMINISTRATORS:}
+    signing-callers: ${MFA_SIGNING_CALLERS:}
+
+obs:
+  audit:
+    schema: mfa
+    relay-enabled: ${MFA_AUDIT_RELAY_ENABLED:true}
+    poll-interval-ms: ${MFA_AUDIT_POLL_DELAY_MS:1000}
+    batch-size: ${MFA_AUDIT_BATCH_SIZE:100}

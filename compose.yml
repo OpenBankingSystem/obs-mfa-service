@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: obs_mfa
+      POSTGRES_USER: obs_mfa
+      POSTGRES_PASSWORD: local-mfa-only
+    ports:
+      - "127.0.0.1:5437:5432"
+    volumes:
+      - mfa-postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U obs_mfa -d obs_mfa"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  mfa-postgres:

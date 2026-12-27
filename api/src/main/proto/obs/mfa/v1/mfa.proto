@@ -1,0 +1,170 @@
+syntax = "proto3";
+
+package obs.mfa.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option java_package = "ua.obs.mfa.api.v1";
+option java_multiple_files = true;
+option java_outer_classname = "MfaProtocol";
+
+// Authentication challenges only. Signing codes use SigningConfirmationService.
+service AuthenticationChallengeService {
+  rpc BeginAuthenticationChallenge(BeginAuthenticationChallengeRequest) returns (BeginAuthenticationChallengeResponse);
+  rpc VerifyAuthenticationChallenge(VerifyAuthenticationChallengeRequest) returns (VerifyAuthenticationChallengeResponse);
+}
+
+// Trusted enrollment workflow only, never directly exposed to browsers.
+// A reset/replacement requires a separate recovery protocol and is not implied.
+service FactorAdministrationService {
+  rpc BeginTotpEnrollment(BeginTotpEnrollmentRequest) returns (BeginTotpEnrollmentResponse);
+  rpc ConfirmTotpEnrollment(ConfirmTotpEnrollmentRequest) returns (ConfirmTotpEnrollmentResponse);
+}
+
+// Confirms one prepared signature of a signature matrix session with a fresh authenticator code. Called by
+// eSign for the authenticated user. MFA reports a confirmed code to the matrix itself, so eSign cannot
+// claim a confirmation that did not happen. A code already used to log in or to sign is never accepted.
+service SigningConfirmationService {
+  rpc ConfirmSigning(ConfirmSigningRequest) returns (ConfirmSigningResponse);
+  // One code for up to 50 signatures the user gives in one action. The code is used up once for all of them.
+  rpc ConfirmSignings(ConfirmSigningsRequest) returns (ConfirmSigningsResponse);
+}
+
+message ConfirmSigningRequest {
+  // Repeating the same key and payload returns the recorded result and completes the report to the
+  // matrix if it was interrupted (UNAVAILABLE). A different code requires a new key.
+  string idempotency_key = 1;
+  string user_id = 2;
+  string client_id = 3;
+  string session_id = 4;
+  string group_id = 5;
+  // Lowercase hex SHA-256 of the payload prepared by the matrix for this user and group.
+  string signing_payload_hash = 6;
+  google.protobuf.Timestamp session_expires_at = 7;
+  // Sensitive: must be redacted from logs, metrics and traces.
+  string code = 8;
+}
+
+message ConfirmSigningsRequest {
+  // As in ConfirmSigningRequest: a retry must repeat the same signatures in the same order.
+  string idempotency_key = 1;
+  string user_id = 2;
+  string client_id = 3;
+  repeated SigningBinding signatures = 4;
+  // Sensitive: must be redacted from logs, metrics and traces.
+  string code = 5;
+}
+message SigningBinding {
+  string session_id = 1;
+  string group_id = 2;
+  string signing_payload_hash = 3;
+  google.protobuf.Timestamp session_expires_at = 4;
+}
+message ConfirmSigningsResponse {
+  SigningConfirmationOutcome outcome = 1;
+  // CONFIRMED only: one entry per requested signature, in the same order.
+  repeated SigningConfirmation confirmations = 2;
+}
+message SigningConfirmation {
+  string verification_id = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  // The matrix no longer takes this signature, for example because the group is complete.
+  bool refused = 3;
+}
+
+message ConfirmSigningResponse {
+  SigningConfirmationOutcome outcome = 1;
+  // CONFIRMED only: pass it to the matrix with the signature before expires_at.
+  string verification_id = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+enum SigningConfirmationOutcome {
+  SIGNING_CONFIRMATION_OUTCOME_UNSPECIFIED = 0;
+  SIGNING_CONFIRMATION_OUTCOME_CONFIRMED = 1;
+  SIGNING_CONFIRMATION_OUTCOME_INVALID_CODE = 2;
+  // Too many wrong codes for this user, login included; try again later.
+  SIGNING_CONFIRMATION_OUTCOME_LOCKED = 3;
+}
+
+message BeginTotpEnrollmentRequest {
+  string idempotency_key = 1;
+  string user_id = 2;
+  string account_name = 3;
+}
+
+message BeginTotpEnrollmentResponse {
+  string enrollment_id = 1;
+  // Sensitive bootstrap material: deliver over a trusted channel; never log.
+  string base32_secret = 2;
+  string otpauth_uri = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+message ConfirmTotpEnrollmentRequest {
+  string idempotency_key = 1;
+  string user_id = 2;
+  string enrollment_id = 3;
+  string proof = 4;
+}
+
+message ConfirmTotpEnrollmentResponse {
+  // False on invalid proof, expiry, exhausted attempts, or consumed enrollment.
+  bool active = 1;
+}
+
+message BeginAuthenticationChallengeRequest {
+  string idempotency_key = 1;
+  string user_id = 2;
+  string authentication_attempt_id = 3;
+  // A versioned policy name agreed by Auth and MFA, not arbitrary user input.
+  string required_assurance_policy = 4;
+  // MFA must not extend a challenge beyond the authentication attempt TTL.
+  google.protobuf.Timestamp attempt_expires_at = 5;
+}
+
+message BeginAuthenticationChallengeResponse {
+  string challenge_id = 1;
+  AuthenticationFactor factor = 2;
+  google.protobuf.Timestamp expires_at = 3;
+  // Safe UI hint only, e.g. masked destination. Never a secret or seed.
+  string masked_destination = 4;
+}
+
+message VerifyAuthenticationChallengeRequest {
+  // Repeating the same key and payload returns the recorded result, including
+  // success after a transport timeout. Different proof requires a new key.
+  string idempotency_key = 1;
+  string user_id = 2;
+  string authentication_attempt_id = 3;
+  string challenge_id = 4;
+  // Sensitive: must be redacted from logs, metrics and traces.
+  string proof = 5;
+}
+
+message VerifyAuthenticationChallengeResponse {
+  AuthenticationVerificationOutcome outcome = 1;
+  string user_id = 2;
+  string authentication_attempt_id = 3;
+  string challenge_id = 4;
+  // Present only on VERIFIED; Auth checks all binding fields and policy.
+  google.protobuf.Timestamp verified_at = 5;
+  google.protobuf.Timestamp valid_until = 6;
+  string satisfied_assurance_policy = 7;
+  AuthenticationFactor factor = 8;
+}
+
+enum AuthenticationFactor {
+  AUTHENTICATION_FACTOR_UNSPECIFIED = 0;
+  AUTHENTICATION_FACTOR_TOTP = 1;
+  AUTHENTICATION_FACTOR_SMS_OTP = 2;
+}
+
+enum AuthenticationVerificationOutcome {
+  AUTHENTICATION_VERIFICATION_OUTCOME_UNSPECIFIED = 0;
+  AUTHENTICATION_VERIFICATION_OUTCOME_VERIFIED = 1;
+  AUTHENTICATION_VERIFICATION_OUTCOME_INVALID_PROOF = 2;
+  AUTHENTICATION_VERIFICATION_OUTCOME_EXPIRED = 3;
+  AUTHENTICATION_VERIFICATION_OUTCOME_ATTEMPTS_EXHAUSTED = 4;
+  AUTHENTICATION_VERIFICATION_OUTCOME_ALREADY_USED = 5;
+}
