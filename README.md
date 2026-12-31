@@ -1,6 +1,6 @@
 # OBS MFA Service
 
-Сервіс реєстрації TOTP-фактора та перевірки MFA для входу клієнта. Java 25, Spring Boot 4.0.8, Spring JDBC, Flyway/PostgreSQL 18, Spring Security та gRPC з обов'язковим mTLS. `api` публікує `ua.obs:obs-mfa-api:0.1.0-SNAPSHOT`, `app` містить runtime.
+Сервіс реєстрації TOTP-фактора та перевірки MFA для входу клієнта. Java 25, Spring Boot 4.0.11, Spring JDBC, Flyway/PostgreSQL 18, Spring Security та gRPC з обов'язковим mTLS. `api` публікує `ua.obs:obs-mfa-api:0.1.0-SNAPSHOT`, `app` містить runtime.
 
 `AuthenticationChallengeService` підтримує узгоджену з Auth політику `customer-login-mfa-v1`. `FactorAdministrationService` дає довіреному onboarding workflow змогу зареєструвати фактор без доступу до БД. `SigningConfirmationService` підтверджує підпис платежу кодом з того самого автентифікатора. SMS та скидання/відновлення фактора потребують окремих протоколів.
 
@@ -20,7 +20,7 @@ bash scripts/verify.sh
 
 ```bash
 docker compose up -d
-java -jar app/target/obs-mfa-app-0.1.0-SNAPSHOT.jar
+SPRING_PROFILES_ACTIVE=dev java -jar app/target/obs-mfa-app-0.1.0-SNAPSHOT.jar
 ```
 
 Обов'язкові змінні:
